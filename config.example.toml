@@ -1,0 +1,148 @@
+# Конфигурация программы резервирования данных
+
+[restic]
+# Путь к исполняемому файлу restic
+path = "/usr/lib/tergum/restic"
+# Путь к репозиторию restic
+# Для локального репозитория: "/backup/restic-repo" или "C:\\backup\\restic-repo"
+# Для SFTP: "sftp:user@host:/path/to/repo"
+repository = "sftp:backup@backup-server.example.com:/backup/repo"
+# Пароль для репозитория restic
+password = "your-restic-password"
+# Автоматически инициализировать репозиторий, если он не существует
+auto_init = true
+
+# Настройки SSH для SFTP репозитория
+[restic.ssh]
+# Путь к приватному SSH ключу (опционально, если используется ssh-agent)
+# Если не указан, будет использован ssh-agent или стандартные ключи из ~/.ssh/
+key_file = "/home/user/.ssh/id_rsa"
+# Пароль для SSH ключа (опционально, если ключ защищён паролем)
+# Требует установленной утилиты sshpass (используется для неинтерактивной подстановки пароля)
+# Рекомендуется использовать ключи без пароля или ssh-agent — это безопаснее
+password = ""
+# Порт SSH сервера (опционально, по умолчанию 22)
+# Если указан нестандартный порт, он будет добавлен в SSH команду
+port = 22
+# Кастомная команда SSH (опционально)
+# Если указана, используется как есть, игнорируя key_file и port
+# Пример: "ssh -i /path/to/key -p 2222 -o StrictHostKeyChecking=no"
+command = ""
+
+# Дополнительные переменные окружения (опционально)
+[restic.env]
+# Пример для других типов репозиториев:
+# AWS_ACCESS_KEY_ID = "your-access-key"
+# AWS_SECRET_ACCESS_KEY = "your-secret-key"
+
+# Таймауты операций (формат Go: "30s", "5m", "1h")
+# Пустое значение — значение по умолчанию; "off" — без ограничения
+[timeouts]
+repository_check = "5m"      # проверка репозитория (restic snapshots)
+restic_backup = "off"        # резервирование директорий и stdin (off = без лимита)
+restic_maintenance = "30m"   # init, forget, prune, check, snapshots
+database_list = "5m"         # получение списка БД (all_databases)
+database_dump = "2h"         # дамп одной БД + загрузка в restic
+email = "5m"                 # отправка отчёта
+
+[backup]
+# Список директорий для резервирования
+# Для каждой директории можно указать индивидуальные настройки forget и prune
+[[backup.directories]]
+name = "Документы"
+path = "/home/user/documents"
+tag = "documents"
+# Настройки для команды restic forget (встроенная таблица)
+forget = { enabled = true, keep_last = 10, keep_daily = 7, keep_weekly = 4, keep_monthly = 12, keep_yearly = 2, keep_within = "", tags = [] }
+# Настройки для команды restic prune (встроенная таблица)
+prune = { enabled = true }
+
+[[backup.directories]]
+name = "База данных"
+path = "/var/lib/postgresql"
+tag = "database"
+# Настройки для команды restic forget
+forget = { enabled = true, keep_last = 30, keep_daily = 14, keep_weekly = 8, keep_monthly = 6, keep_yearly = 1, keep_within = "", tags = [] }
+# Настройки для команды restic prune
+prune = { enabled = true }
+
+[[backup.directories]]
+name = "Конфигурация"
+path = "/etc"
+tag = "config"
+# Настройки для команды restic forget
+forget = { enabled = true, keep_last = 5, keep_daily = 3, keep_weekly = 2, keep_monthly = 1, keep_yearly = 0, keep_within = "", tags = [] }
+# Настройки для команды restic prune
+prune = { enabled = false }
+
+# Список баз данных для резервирования
+# Для каждой базы данных можно указать индивидуальные настройки forget и prune
+[[backup.databases]]
+name = "PostgreSQL Production"
+type = "postgresql"
+database = "mydb"
+# Если true, программа получит список всех БД и сохранит каждую отдельно.
+# Нельзя использовать одновременно с полем database.
+all_databases = false
+username = "backup_user"
+# Пароль опционален: оставьте пустым для peer/trust (PostgreSQL) или пользователя без пароля (MySQL)
+password = "backup_password"
+host = "localhost"
+port = 5432  # Опционально, по умолчанию 5432 для PostgreSQL
+tag = "postgresql-prod"
+# Настройки для команды restic forget
+forget = { enabled = true, keep_last = 30, keep_daily = 14, keep_weekly = 8, keep_monthly = 6, keep_yearly = 1, keep_within = "", tags = [] }
+# Настройки для команды restic prune
+prune = { enabled = true }
+
+[[backup.databases]]
+name = "MySQL Development"
+type = "mysql"
+database = "devdb"
+# Если true, программа получит список всех БД и сохранит каждую отдельно.
+# Нельзя использовать одновременно с полем database.
+all_databases = false
+username = "backup_user"
+# Пароль опционален: оставьте пустым для peer/trust (PostgreSQL) или пользователя без пароля (MySQL)
+password = "backup_password"
+host = "localhost"
+port = 3306  # Опционально, по умолчанию 3306 для MySQL
+tag = "mysql-dev"
+# Настройки для команды restic forget
+forget = { enabled = true, keep_last = 10, keep_daily = 7, keep_weekly = 4, keep_monthly = 3, keep_yearly = 0, keep_within = "", tags = [] }
+# Настройки для команды restic prune
+prune = { enabled = true }
+
+# Секция email опциональна: если не указана, отчёт выводится только в консоль.
+[email]
+# Email адрес отправителя
+from = "backup@example.com"
+# Список получателей отчёта
+to = ["admin@example.com", "backup-admin@example.com"]
+
+[email.smtp]
+# Адрес SMTP сервера
+host = "smtp.example.com"
+# Порт SMTP сервера
+port = 587
+# Имя пользователя для аутентификации (опционально)
+username = "backup@example.com"
+# Пароль для аутентификации (опционально)
+password = "your-smtp-password"
+# Использовать TLS
+tls = true
+
+[log]
+# Уровень логирования: debug, info, warn, error
+level = "info"
+# Путь к файлу лога
+file = "/var/log/tergum/tergum.log"
+# Максимальный размер файла лога в мегабайтах
+max_size = 100
+# Максимальное количество старых файлов лога
+max_backups = 5
+# Максимальный возраст файла лога в днях
+max_age = 30
+# Сжимать старые файлы лога
+compress = true
+
