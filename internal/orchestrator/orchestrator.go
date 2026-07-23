@@ -102,7 +102,7 @@ func (r *Runner) ensureRepository(ctx context.Context) {
 		r.log.Info("Репозиторий успешно инициализирован")
 		r.rep.AddLogMessage("Репозиторий успешно инициализирован")
 	} else {
-		r.log.Error("Ошибка инициализации репозитория", "error", initResult.Error)
+		r.log.Error("Ошибка инициализации репозитория", "error", initResult.Error, "output", initResult.Output)
 		r.rep.AddLogMessage(fmt.Sprintf("Ошибка инициализации репозитория: %v", initResult.Error))
 	}
 }
@@ -132,7 +132,8 @@ func (r *Runner) backupDirectories(ctx context.Context) {
 			r.log.Error("Ошибка резервирования",
 				"directory", result.DirectoryName,
 				"tag", result.Tag,
-				"error", result.Error)
+				"error", result.Error,
+				"output", result.Output)
 			r.rep.AddLogMessage(fmt.Sprintf("Ошибка: %s (тег: %s) - %v", result.DirectoryName, result.Tag, result.Error))
 		}
 
@@ -287,7 +288,8 @@ func (r *Runner) backupOneDatabase(ctx context.Context, currentDB config.Databas
 		r.log.Error("Ошибка резервирования базы данных",
 			"database", currentDB.Name,
 			"tag", currentDB.Tag,
-			"error", result.Error)
+			"error", result.Error,
+			"output", result.Output)
 		r.rep.AddLogMessage(fmt.Sprintf("Ошибка: %s (тег: %s) - %v", currentDB.Name, currentDB.Tag, result.Error))
 	}
 }
@@ -306,10 +308,11 @@ func (r *Runner) backupMailcow(ctx context.Context) {
 	}
 }
 
-// backupOneMailcow запускает скрипт резервного копирования mailcow, загружает
-// созданную им поддиректорию в restic (для дедупликации содержимого между
-// запусками) и после успешной загрузки удаляет её с локального диска. При
-// ошибке загрузки в restic локальная копия сохраняется для ручной проверки.
+// backupOneMailcow запускает скрипт резервного копирования mailcow, перемещает
+// созданную им поддиректорию на постоянный путь restic_path (чтобы restic получал
+// на вход один и тот же путь при каждом запуске), загружает его в restic и после
+// успешной загрузки удаляет с локального диска. При ошибке загрузки в restic
+// локальная копия сохраняется для ручной проверки.
 func (r *Runner) backupOneMailcow(ctx context.Context, mc config.MailcowConfig) {
 	r.log.Info("Запуск скрипта резервного копирования mailcow",
 		"name", mc.Name,
@@ -318,7 +321,7 @@ func (r *Runner) backupOneMailcow(ctx context.Context, mc config.MailcowConfig) 
 
 	scriptResult := mailcow.RunBackupScript(ctx, mc)
 	if !scriptResult.Success {
-		r.log.Error("Ошибка выполнения скрипта резервного копирования mailcow", "name", mc.Name, "error", scriptResult.Error)
+		r.log.Error("Ошибка выполнения скрипта резервного копирования mailcow", "name", mc.Name, "error", scriptResult.Error, "output", scriptResult.Output)
 		r.rep.AddLogMessage(fmt.Sprintf("Ошибка резервного копирования mailcow %s: %v", mc.Name, scriptResult.Error))
 		return
 	}
@@ -328,8 +331,18 @@ func (r *Runner) backupOneMailcow(ctx context.Context, mc config.MailcowConfig) 
 		"backup_path", scriptResult.BackupPath,
 		"duration", scriptResult.Duration)
 
+	if err := mailcow.MoveToResticPath(scriptResult.BackupPath, mc.ResticPath); err != nil {
+		r.log.Error("Ошибка перемещения бэкапа mailcow в restic_path", "name", mc.Name, "restic_path", mc.ResticPath, "error", err)
+		r.rep.AddLogMessage(fmt.Sprintf("Ошибка резервного копирования mailcow %s: %v", mc.Name, err))
+		return
+	}
+
 	backupCtx, backupCancel := config.WithTimeout(ctx, r.cfg.Parsed.ResticBackup)
-	result := r.executor.BackupPath(backupCtx, mc.Name, scriptResult.BackupPath, mc.ResticPath, mc.Tag)
+	result := r.executor.Backup(backupCtx, config.DirectoryConfig{
+		Name: mc.Name,
+		Path: mc.ResticPath,
+		Tag:  mc.Tag,
+	})
 	backupCancel()
 	r.rep.AddResult(result)
 
@@ -337,9 +350,10 @@ func (r *Runner) backupOneMailcow(ctx context.Context, mc config.MailcowConfig) 
 		r.log.Error("Ошибка резервирования mailcow",
 			"name", result.DirectoryName,
 			"tag", result.Tag,
-			"error", result.Error)
+			"error", result.Error,
+			"output", result.Output)
 		r.rep.AddLogMessage(fmt.Sprintf("Ошибка: %s (тег: %s) - %v", result.DirectoryName, result.Tag, result.Error))
-		r.log.Warn("Локальный бэкап mailcow не удалён из-за ошибки загрузки в restic", "name", mc.Name, "path", scriptResult.BackupPath)
+		r.log.Warn("Локальная копия бэкапа mailcow не удалена из-за ошибки загрузки в restic", "name", mc.Name, "path", mc.ResticPath)
 		return
 	}
 
@@ -349,11 +363,11 @@ func (r *Runner) backupOneMailcow(ctx context.Context, mc config.MailcowConfig) 
 		"duration", result.Duration)
 	r.rep.AddLogMessage(fmt.Sprintf("Успешно: %s (тег: %s) - %s", result.DirectoryName, result.Tag, result.Duration.Round(time.Second)))
 
-	if err := mailcow.CleanupBackup(scriptResult.BackupPath); err != nil {
-		r.log.Error("Ошибка удаления локального бэкапа mailcow после загрузки в restic", "name", mc.Name, "path", scriptResult.BackupPath, "error", err)
-		r.rep.AddLogMessage(fmt.Sprintf("Ошибка удаления локального бэкапа mailcow %s: %v", mc.Name, err))
+	if err := mailcow.CleanupBackup(mc.ResticPath); err != nil {
+		r.log.Error("Ошибка удаления локальной копии бэкапа mailcow после загрузки в restic", "name", mc.Name, "path", mc.ResticPath, "error", err)
+		r.rep.AddLogMessage(fmt.Sprintf("Ошибка удаления локальной копии бэкапа mailcow %s: %v", mc.Name, err))
 	} else {
-		r.log.Info("Локальный бэкап mailcow удалён после загрузки в restic", "name", mc.Name, "path", scriptResult.BackupPath)
+		r.log.Info("Локальная копия бэкапа mailcow удалена после загрузки в restic", "name", mc.Name, "path", mc.ResticPath)
 	}
 
 	r.runMaintenance(ctx, mc.Name, mc.Tag, mc.Forget, mc.Prune)
@@ -371,7 +385,7 @@ func (r *Runner) checkAndSnapshots(ctx context.Context) {
 		r.log.Info("Проверка целостности репозитория успешна")
 		r.rep.AddLogMessage("Проверка целостности репозитория успешна")
 	} else {
-		r.log.Error("Ошибка проверки целостности репозитория", "error", checkResult.Error)
+		r.log.Error("Ошибка проверки целостности репозитория", "error", checkResult.Error, "output", checkResult.Output)
 		r.rep.AddLogMessage(fmt.Sprintf("Ошибка проверки целостности репозитория: %v", checkResult.Error))
 	}
 
@@ -384,7 +398,7 @@ func (r *Runner) checkAndSnapshots(ctx context.Context) {
 		r.log.Info("Список снимков получен")
 		r.rep.AddLogMessage("Список снимков получен")
 	} else {
-		r.log.Error("Ошибка получения списка снимков", "error", snapshotsResult.Error)
+		r.log.Error("Ошибка получения списка снимков", "error", snapshotsResult.Error, "output", snapshotsResult.Output)
 		r.rep.AddLogMessage(fmt.Sprintf("Ошибка получения списка снимков: %v", snapshotsResult.Error))
 	}
 }
@@ -403,7 +417,7 @@ func (r *Runner) runMaintenance(ctx context.Context, name, tag string, forget *c
 			r.log.Info("Команда forget выполнена успешно", "name", name)
 			r.rep.AddLogMessage(fmt.Sprintf("Команда forget для %s выполнена успешно", name))
 		} else {
-			r.log.Error("Ошибка выполнения команды forget", "name", name, "error", forgetResult.Error)
+			r.log.Error("Ошибка выполнения команды forget", "name", name, "error", forgetResult.Error, "output", forgetResult.Output)
 			r.rep.AddLogMessage(fmt.Sprintf("Ошибка выполнения команды forget для %s: %v", name, forgetResult.Error))
 		}
 	}
@@ -417,7 +431,7 @@ func (r *Runner) runMaintenance(ctx context.Context, name, tag string, forget *c
 			r.log.Info("Команда prune выполнена успешно", "name", name)
 			r.rep.AddLogMessage(fmt.Sprintf("Команда prune для %s выполнена успешно", name))
 		} else {
-			r.log.Error("Ошибка выполнения команды prune", "name", name, "error", pruneResult.Error)
+			r.log.Error("Ошибка выполнения команды prune", "name", name, "error", pruneResult.Error, "output", pruneResult.Output)
 			r.rep.AddLogMessage(fmt.Sprintf("Ошибка выполнения команды prune для %s: %v", name, pruneResult.Error))
 		}
 	}

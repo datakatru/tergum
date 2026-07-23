@@ -89,15 +89,17 @@ type DatabaseConfig struct {
 // MailcowConfig описывает резервное копирование mailcow: сначала запускается
 // официальный скрипт helper-scripts/backup_and_restore.sh с переменной окружения
 // MAILCOW_BACKUP_LOCATION=BackupDir — mailcow создаёт внутри BackupDir ещё одну
-// (временную по имени) поддиректорию с самим бэкапом. Затем содержимое этой
-// поддиректории загружается в restic под путём ResticPath (restic --as-path) —
-// то есть под неизменным путём в снимках, несмотря на то что реальное имя
-// локальной поддиректории каждый раз новое — и поддиректория удаляется с диска.
+// (с каждым разом новым именем) поддиректорию с самим бэкапом. Затем эта
+// поддиректория перемещается (rename) на постоянный путь ResticPath, заменяя
+// то, что было там раньше, и уже ResticPath загружается в restic как обычная
+// директория — restic каждый раз получает на вход один и тот же путь, что
+// позволяет ему находить родительский снимок для инкрементального резервирования.
+// После успешной загрузки в restic содержимое ResticPath удаляется с диска.
 type MailcowConfig struct {
 	Name       string        `mapstructure:"name" validate:"required"`
 	ScriptDir  string        `mapstructure:"script_dir" validate:"required"`  // каталог helper-scripts со скриптом backup_and_restore.sh
 	BackupDir  string        `mapstructure:"backup_dir" validate:"required"`  // локальный каталог (MAILCOW_BACKUP_LOCATION), в котором скрипт создаёт поддиректорию с бэкапом
-	ResticPath string        `mapstructure:"restic_path" validate:"required"` // путь, под которым содержимое бэкапа сохраняется в restic (--as-path), например "/backup/mailcow"
+	ResticPath string        `mapstructure:"restic_path" validate:"required"` // постоянный локальный путь, на который перемещается бэкап перед загрузкой в restic, например "/backup/mailcow"; должен быть на одной файловой системе с backup_dir
 	Items      string        `mapstructure:"items"`                           // что резервировать (аргумент скрипта после "backup"); по умолчанию "all"
 	Tag        string        `mapstructure:"tag" validate:"required"`
 	Forget     *ForgetConfig `mapstructure:"forget"`
@@ -236,6 +238,11 @@ func Load(path string) (*Config, error) {
 		}
 		if _, err := os.Stat(absBackupDir); err != nil {
 			return nil, fmt.Errorf("каталог для локальных бэкапов mailcow не найден: %s: %w", absBackupDir, err)
+		}
+
+		resticPathParent := filepath.Dir(mc.ResticPath)
+		if _, err := os.Stat(resticPathParent); err != nil {
+			return nil, fmt.Errorf("родительский каталог для restic_path mailcow не найден: %s: %w", resticPathParent, err)
 		}
 	}
 

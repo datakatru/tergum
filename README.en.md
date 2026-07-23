@@ -194,13 +194,13 @@ prune = { enabled = true }
 For each entry the following sequence runs:
 
 1. The official mailcow script `helper-scripts/backup_and_restore.sh backup <items>` runs with the environment variable `MAILCOW_BACKUP_LOCATION=backup_dir` (equivalent to `MAILCOW_BACKUP_LOCATION=/backup ./helper-scripts/backup_and_restore.sh backup all`). Mailcow creates another subdirectory holding the actual backup inside `backup_dir` (its name is different on every run).
-2. The program locates that freshly created subdirectory (by diffing `backup_dir`'s contents before and after the run) and uploads its contents to restic under `restic_path` (`restic backup --as-path restic_path`) — i.e. under a stable path in the snapshots, even though the real local path changes every time. This lets restic find the parent snapshot and deduplicate properly across runs.
-3. After a successful upload to restic, the local subdirectory is deleted so full mailcow dumps don't pile up on disk between runs. If the upload to restic fails, the local copy is kept for manual inspection.
+2. The program locates that freshly created subdirectory (by diffing `backup_dir`'s contents before and after the run) and moves (renames) it onto the permanent path `restic_path`, replacing whatever was there before. This way restic always gets the same input path on every run, even though the name mailcow gives the subdirectory changes each time — letting restic find the parent snapshot and skip rescanning unchanged files.
+3. The contents of `restic_path` are uploaded to restic like a regular directory. After a successful upload, they are deleted so full mailcow dumps don't pile up on disk between runs. If the upload to restic fails, the local copy is kept for manual inspection.
 4. `forget`/`prune` run afterward if enabled.
 
 - **script_dir** — the `helper-scripts` directory inside `mailcow-dockerized` that contains `backup_and_restore.sh`.
 - **backup_dir** — the local directory (`MAILCOW_BACKUP_LOCATION`) where the script creates the backup subdirectory; it must already exist.
-- **restic_path** — the path under which the backup is stored in restic (`--as-path`), e.g. `/backup/mailcow`.
+- **restic_path** — the permanent local path the backup is moved to before being uploaded to restic, e.g. `/backup/mailcow`; must be on the same filesystem as `backup_dir`.
 - **items** — what to back up (the script argument after `backup`); defaults to `"all"`.
 
 ### Email reports

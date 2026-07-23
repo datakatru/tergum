@@ -83,7 +83,23 @@ func RunBackupScript(ctx context.Context, cfg config.MailcowConfig) *Result {
 	return result
 }
 
-// CleanupBackup удаляет локальную поддиректорию с бэкапом mailcow. Вызывается
+// MoveToResticPath перемещает созданную скриптом поддиректорию с бэкапом (from,
+// имя которой каждый раз новое) на постоянный путь to, полностью заменяя то, что
+// было там раньше. Благодаря этому restic каждый раз получает на вход один и тот
+// же путь (to), что позволяет ему находить родительский снимок и не пересканировать
+// неизменившиеся файлы заново. from и to должны быть на одной файловой системе,
+// так как перемещение выполняется через rename.
+func MoveToResticPath(from, to string) error {
+	if err := os.RemoveAll(to); err != nil {
+		return fmt.Errorf("ошибка удаления предыдущего содержимого %s: %w", to, err)
+	}
+	if err := os.Rename(from, to); err != nil {
+		return fmt.Errorf("ошибка перемещения %s в %s (backup_dir и restic_path должны быть на одной файловой системе): %w", from, to, err)
+	}
+	return nil
+}
+
+// CleanupBackup удаляет локальный бэкап mailcow по указанному пути. Вызывается
 // только после успешной загрузки бэкапа в restic — mailcow при каждом запуске
 // создаёт полный локальный дамп заново, хранить его на диске дальше не нужно.
 func CleanupBackup(path string) error {
