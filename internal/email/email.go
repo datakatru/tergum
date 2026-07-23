@@ -1,11 +1,13 @@
 package email
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"mime"
 	"net/smtp"
 	"strings"
+	"time"
 
 	"tergum/internal/config"
 )
@@ -146,4 +148,25 @@ func (s *Sender) Send(subject, body string, html bool) error {
 	defer client.Close()
 
 	return deliver(client, auth, s.cfg.From, s.cfg.To, message)
+}
+
+// SendReport отправляет HTML-отчёт на адреса, указанные в cfg, с ограничением
+// по времени. При timeout <= 0 отправка выполняется без ограничения.
+func SendReport(cfg config.EmailConfig, timeout time.Duration, subject, body string) error {
+	send := NewSender(cfg).Send
+	sendHTML := func() error { return send(subject, body, true) }
+
+	if timeout <= 0 {
+		return sendHTML()
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- sendHTML() }()
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(timeout):
+		return context.DeadlineExceeded
+	}
 }
