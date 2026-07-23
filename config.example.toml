@@ -113,6 +113,30 @@ forget = { enabled = true, keep_last = 10, keep_daily = 7, keep_weekly = 4, keep
 # Настройки для команды restic prune
 prune = { enabled = true }
 
+# Список конфигураций mailcow для резервирования
+# Для каждой сначала запускается скрипт helper-scripts/backup_and_restore.sh mailcow
+# с переменной окружения MAILCOW_BACKUP_LOCATION=backup_dir; mailcow создаёт внутри
+# backup_dir ещё одну (со случайным/временным именем) поддиректорию с самим бэкапом.
+# Затем содержимое этой поддиректории загружается в restic под путём restic_path
+# (restic --as-path) — неизменным путём в снимках, несмотря на то что реальное имя
+# локальной поддиректории каждый раз новое, — и поддиректория удаляется с диска.
+# При ошибке загрузки в restic локальная копия сохраняется для ручной проверки.
+[[backup.mailcow]]
+name = "Mailcow"
+# Каталог helper-scripts внутри mailcow-dockerized, где лежит backup_and_restore.sh
+script_dir = "/opt/mailcow-dockerized/helper-scripts"
+# Локальный каталог (MAILCOW_BACKUP_LOCATION), в котором скрипт создаёт поддиректорию с бэкапом; должен существовать
+backup_dir = "/backup"
+# Путь, под которым бэкап сохраняется в restic (restic --as-path)
+restic_path = "/backup/mailcow"
+# Что резервировать (передаётся скрипту как аргумент после "backup"); по умолчанию "all"
+items = "all"
+tag = "mailcow"
+# Настройки для команды restic forget
+forget = { enabled = true, keep_last = 7, keep_daily = 7, keep_weekly = 4, keep_monthly = 3, keep_yearly = 0, keep_within = "", tags = [] }
+# Настройки для команды restic prune
+prune = { enabled = true }
+
 # Секция email опциональна: если не указана, отчёт выводится только в консоль.
 [email]
 # Email адрес отправителя

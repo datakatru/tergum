@@ -42,6 +42,7 @@ type SSHConfig struct {
 type BackupConfig struct {
 	Directories []DirectoryConfig `mapstructure:"directories" validate:"dive"`
 	Databases   []DatabaseConfig  `mapstructure:"databases" validate:"dive"`
+	Mailcow     []MailcowConfig   `mapstructure:"mailcow" validate:"dive"`
 }
 
 // ForgetConfig содержит настройки для команды restic forget.
@@ -83,6 +84,24 @@ type DatabaseConfig struct {
 	Tag          string        `mapstructure:"tag" validate:"required"`
 	Forget       *ForgetConfig `mapstructure:"forget"`
 	Prune        *PruneConfig  `mapstructure:"prune"`
+}
+
+// MailcowConfig описывает резервное копирование mailcow: сначала запускается
+// официальный скрипт helper-scripts/backup_and_restore.sh с переменной окружения
+// MAILCOW_BACKUP_LOCATION=BackupDir — mailcow создаёт внутри BackupDir ещё одну
+// (временную по имени) поддиректорию с самим бэкапом. Затем содержимое этой
+// поддиректории загружается в restic под путём ResticPath (restic --as-path) —
+// то есть под неизменным путём в снимках, несмотря на то что реальное имя
+// локальной поддиректории каждый раз новое — и поддиректория удаляется с диска.
+type MailcowConfig struct {
+	Name       string        `mapstructure:"name" validate:"required"`
+	ScriptDir  string        `mapstructure:"script_dir" validate:"required"`  // каталог helper-scripts со скриптом backup_and_restore.sh
+	BackupDir  string        `mapstructure:"backup_dir" validate:"required"`  // локальный каталог (MAILCOW_BACKUP_LOCATION), в котором скрипт создаёт поддиректорию с бэкапом
+	ResticPath string        `mapstructure:"restic_path" validate:"required"` // путь, под которым содержимое бэкапа сохраняется в restic (--as-path), например "/backup/mailcow"
+	Items      string        `mapstructure:"items"`                           // что резервировать (аргумент скрипта после "backup"); по умолчанию "all"
+	Tag        string        `mapstructure:"tag" validate:"required"`
+	Forget     *ForgetConfig `mapstructure:"forget"`
+	Prune      *PruneConfig  `mapstructure:"prune"`
 }
 
 // EmailConfig содержит настройки SMTP-сервера (секция опциональна).
@@ -151,9 +170,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("ошибка валидации конфигурации: %w", err)
 	}
 
-	// Проверка, что указаны хотя бы директории или базы данных
-	if len(cfg.Backup.Directories) == 0 && len(cfg.Backup.Databases) == 0 {
-		return nil, fmt.Errorf("необходимо указать хотя бы одну директорию или базу данных для резервирования")
+	// Проверка, что указаны хотя бы директории, базы данных или mailcow
+	if len(cfg.Backup.Directories) == 0 && len(cfg.Backup.Databases) == 0 && len(cfg.Backup.Mailcow) == 0 {
+		return nil, fmt.Errorf("необходимо указать хотя бы одну директорию, базу данных или mailcow для резервирования")
 	}
 
 	// Проверка существования файла restic
@@ -196,6 +215,27 @@ func Load(path string) (*Config, error) {
 			case "mysql":
 				cfg.Backup.Databases[i].Port = 3306
 			}
+		}
+	}
+
+	// Проверка настроек mailcow: значение по умолчанию для items и существование путей
+	for i := range cfg.Backup.Mailcow {
+		mc := &cfg.Backup.Mailcow[i]
+		if mc.Items == "" {
+			mc.Items = "all"
+		}
+
+		scriptPath := filepath.Join(mc.ScriptDir, "backup_and_restore.sh")
+		if _, err := os.Stat(scriptPath); err != nil {
+			return nil, fmt.Errorf("скрипт резервного копирования mailcow не найден: %s: %w", scriptPath, err)
+		}
+
+		absBackupDir, err := filepath.Abs(mc.BackupDir)
+		if err != nil {
+			return nil, fmt.Errorf("ошибка получения абсолютного пути для %s: %w", mc.BackupDir, err)
+		}
+		if _, err := os.Stat(absBackupDir); err != nil {
+			return nil, fmt.Errorf("каталог для локальных бэкапов mailcow не найден: %s: %w", absBackupDir, err)
 		}
 	}
 

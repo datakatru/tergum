@@ -8,8 +8,9 @@ A data backup program built on top of restic.
 
 - Backup of multiple directories using restic
 - Backup of databases (PostgreSQL, MySQL) via dumps
-- Directory and database configuration via a config file (name, tag)
-- Automatic `forget` and `prune` for each directory/database
+- Backup of mailcow via the official backup_and_restore.sh script, uploaded to restic
+- Directory, database and mailcow configuration via a config file (name, tag)
+- Automatic `forget` and `prune` for each directory/database/mailcow entry
 - Repository integrity check (`restic check`)
 - Snapshot listing for the report
 - Backup run logging
@@ -175,6 +176,32 @@ prune = { enabled = true }
 ```
 
 Database dumps are stored in restic as `<tag>.sql` files (e.g. `postgresql-prod.sql`).
+
+### Mailcow backups
+
+```toml
+[[backup.mailcow]]
+name = "Mailcow"
+script_dir = "/opt/mailcow-dockerized/helper-scripts"
+backup_dir = "/backup"
+restic_path = "/backup/mailcow"
+items = "all"
+tag = "mailcow"
+forget = { enabled = true, keep_last = 7, keep_daily = 7, keep_weekly = 4, keep_monthly = 3 }
+prune = { enabled = true }
+```
+
+For each entry the following sequence runs:
+
+1. The official mailcow script `helper-scripts/backup_and_restore.sh backup <items>` runs with the environment variable `MAILCOW_BACKUP_LOCATION=backup_dir` (equivalent to `MAILCOW_BACKUP_LOCATION=/backup ./helper-scripts/backup_and_restore.sh backup all`). Mailcow creates another subdirectory holding the actual backup inside `backup_dir` (its name is different on every run).
+2. The program locates that freshly created subdirectory (by diffing `backup_dir`'s contents before and after the run) and uploads its contents to restic under `restic_path` (`restic backup --as-path restic_path`) — i.e. under a stable path in the snapshots, even though the real local path changes every time. This lets restic find the parent snapshot and deduplicate properly across runs.
+3. After a successful upload to restic, the local subdirectory is deleted so full mailcow dumps don't pile up on disk between runs. If the upload to restic fails, the local copy is kept for manual inspection.
+4. `forget`/`prune` run afterward if enabled.
+
+- **script_dir** — the `helper-scripts` directory inside `mailcow-dockerized` that contains `backup_and_restore.sh`.
+- **backup_dir** — the local directory (`MAILCOW_BACKUP_LOCATION`) where the script creates the backup subdirectory; it must already exist.
+- **restic_path** — the path under which the backup is stored in restic (`--as-path`), e.g. `/backup/mailcow`.
+- **items** — what to back up (the script argument after `backup`); defaults to `"all"`.
 
 ### Email reports
 
@@ -378,6 +405,8 @@ tergum/
 │   ├── database/        # Database dump module
 │   ├── email/           # Email report delivery
 │   ├── logger/          # Logging setup
+│   ├── mailcow/         # Mailcow backup script runner
+│   ├── orchestrator/    # Orchestrates the full backup run
 │   └── report/          # Report generation
 ├── config.example.toml  # Example configuration
 ├── nfpm.yaml            # .deb / .rpm build config

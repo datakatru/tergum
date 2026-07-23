@@ -90,19 +90,37 @@ func (e *Executor) buildEnv() []string {
 
 // Backup выполняет резервирование указанной директории.
 func (e *Executor) Backup(ctx context.Context, dir config.DirectoryConfig) *Result {
+	return e.BackupPath(ctx, dir.Name, dir.Path, "", dir.Tag)
+}
+
+// BackupPath выполняет резервирование произвольного пути directoryPath. Если asPath
+// не пустая строка, она передаётся restic как --as-path: путь, записываемый в снимок
+// вместо фактического directoryPath, и используемый restic для поиска родительского
+// снимка. Это нужно, когда реальный путь на диске меняется между запусками (например,
+// содержит временную метку, как у бэкапов mailcow), но снимки должны сопоставляться
+// друг с другом под одним и тем же логическим путём для инкрементального резервирования.
+func (e *Executor) BackupPath(ctx context.Context, name, directoryPath, asPath, tag string) *Result {
+	reportedPath := directoryPath
+	if asPath != "" {
+		reportedPath = asPath
+	}
+
 	result := &Result{
-		DirectoryName: dir.Name,
-		Tag:           dir.Tag,
-		Path:          dir.Path,
+		DirectoryName: name,
+		Tag:           tag,
+		Path:          reportedPath,
 		StartedAt:     time.Now(),
 	}
 
 	// Формируем команду restic backup
 	args := []string{
 		"backup",
-		dir.Path,
-		"--tag", dir.Tag,
+		directoryPath,
+		"--tag", tag,
 		"--repo", e.repository,
+	}
+	if asPath != "" {
+		args = append(args, "--as-path", asPath)
 	}
 
 	cmd := exec.CommandContext(ctx, e.resticPath, args...)

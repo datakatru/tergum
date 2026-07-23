@@ -12,6 +12,7 @@ import (
 	"tergum/internal/backup"
 	"tergum/internal/config"
 	"tergum/internal/database"
+	"tergum/internal/mailcow"
 	"tergum/internal/report"
 )
 
@@ -57,6 +58,7 @@ func (r *Runner) Run(ctx context.Context) *report.Report {
 	r.ensureRepository(ctx)
 	r.backupDirectories(ctx)
 	r.backupDatabases(ctx)
+	r.backupMailcow(ctx)
 	r.checkAndSnapshots(ctx)
 
 	r.rep.Finalize()
@@ -288,6 +290,73 @@ func (r *Runner) backupOneDatabase(ctx context.Context, currentDB config.Databas
 			"error", result.Error)
 		r.rep.AddLogMessage(fmt.Sprintf("Ошибка: %s (тег: %s) - %v", currentDB.Name, currentDB.Tag, result.Error))
 	}
+}
+
+// backupMailcow резервирует все конфигурации mailcow: запускает официальный
+// скрипт резервного копирования и загружает созданный им бэкап в restic.
+func (r *Runner) backupMailcow(ctx context.Context) {
+	r.log.Info("Начало резервирования mailcow", "count", len(r.cfg.Backup.Mailcow))
+
+	for i, mc := range r.cfg.Backup.Mailcow {
+		r.backupOneMailcow(ctx, mc)
+
+		if i < len(r.cfg.Backup.Mailcow)-1 {
+			r.rep.AddLogMessage("---")
+		}
+	}
+}
+
+// backupOneMailcow запускает скрипт резервного копирования mailcow, загружает
+// созданную им поддиректорию в restic (для дедупликации содержимого между
+// запусками) и после успешной загрузки удаляет её с локального диска. При
+// ошибке загрузки в restic локальная копия сохраняется для ручной проверки.
+func (r *Runner) backupOneMailcow(ctx context.Context, mc config.MailcowConfig) {
+	r.log.Info("Запуск скрипта резервного копирования mailcow",
+		"name", mc.Name,
+		"script_dir", mc.ScriptDir,
+		"backup_dir", mc.BackupDir)
+
+	scriptResult := mailcow.RunBackupScript(ctx, mc)
+	if !scriptResult.Success {
+		r.log.Error("Ошибка выполнения скрипта резервного копирования mailcow", "name", mc.Name, "error", scriptResult.Error)
+		r.rep.AddLogMessage(fmt.Sprintf("Ошибка резервного копирования mailcow %s: %v", mc.Name, scriptResult.Error))
+		return
+	}
+
+	r.log.Info("Скрипт резервного копирования mailcow завершён",
+		"name", mc.Name,
+		"backup_path", scriptResult.BackupPath,
+		"duration", scriptResult.Duration)
+
+	backupCtx, backupCancel := config.WithTimeout(ctx, r.cfg.Parsed.ResticBackup)
+	result := r.executor.BackupPath(backupCtx, mc.Name, scriptResult.BackupPath, mc.ResticPath, mc.Tag)
+	backupCancel()
+	r.rep.AddResult(result)
+
+	if !result.Success {
+		r.log.Error("Ошибка резервирования mailcow",
+			"name", result.DirectoryName,
+			"tag", result.Tag,
+			"error", result.Error)
+		r.rep.AddLogMessage(fmt.Sprintf("Ошибка: %s (тег: %s) - %v", result.DirectoryName, result.Tag, result.Error))
+		r.log.Warn("Локальный бэкап mailcow не удалён из-за ошибки загрузки в restic", "name", mc.Name, "path", scriptResult.BackupPath)
+		return
+	}
+
+	r.log.Info("Резервирование mailcow успешно",
+		"name", result.DirectoryName,
+		"tag", result.Tag,
+		"duration", result.Duration)
+	r.rep.AddLogMessage(fmt.Sprintf("Успешно: %s (тег: %s) - %s", result.DirectoryName, result.Tag, result.Duration.Round(time.Second)))
+
+	if err := mailcow.CleanupBackup(scriptResult.BackupPath); err != nil {
+		r.log.Error("Ошибка удаления локального бэкапа mailcow после загрузки в restic", "name", mc.Name, "path", scriptResult.BackupPath, "error", err)
+		r.rep.AddLogMessage(fmt.Sprintf("Ошибка удаления локального бэкапа mailcow %s: %v", mc.Name, err))
+	} else {
+		r.log.Info("Локальный бэкап mailcow удалён после загрузки в restic", "name", mc.Name, "path", scriptResult.BackupPath)
+	}
+
+	r.runMaintenance(ctx, mc.Name, mc.Tag, mc.Forget, mc.Prune)
 }
 
 // checkAndSnapshots выполняет проверку целостности репозитория и получает
