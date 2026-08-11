@@ -15,7 +15,23 @@ import (
 	"tergum/internal/email"
 	"tergum/internal/logger"
 	"tergum/internal/orchestrator"
+	"tergum/internal/report"
 )
+
+// buildEmailSubject формирует тему письма с именем сервера, статусом и датой.
+func buildEmailSubject(rep *report.Report) string {
+	hostname, err := os.Hostname()
+	if err != nil {
+		hostname = "unknown"
+	}
+
+	date := time.Now().Format("2006-01-02 15:04:05")
+
+	if rep.Failed > 0 {
+		return fmt.Sprintf("Backup %s FAIL Errors: %d %s", hostname, rep.Failed, date)
+	}
+	return fmt.Sprintf("Backup %s SUCCESS %s", hostname, date)
+}
 
 func main() {
 	// Получаем директорию исполняемого файла для поиска config.toml по умолчанию
@@ -64,7 +80,7 @@ func main() {
 
 	// Отправка отчёта по email (опционально)
 	if cfg.Email != nil && cfg.Email.Configured() {
-		subject := fmt.Sprintf("Отчёт о резервировании данных - %s", time.Now().Format("2006-01-02 15:04:05"))
+		subject := buildEmailSubject(rep)
 		body := rep.ToHTML()
 
 		log.Info("Отправка отчёта по email", "recipients", len(cfg.Email.To))

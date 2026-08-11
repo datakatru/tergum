@@ -220,7 +220,7 @@ func (e *Executor) RepositoryExists(ctx context.Context) (bool, error) {
 	if isRepositoryMissing(result.Output) {
 		return false, nil
 	}
-	return false, fmt.Errorf("ошибка проверки репозитория: %w", result.Error)
+	return false, fmt.Errorf("ошибка проверки репозитория: %w: %s", result.Error, strings.TrimSpace(result.Output))
 }
 
 // isRepositoryMissing определяет по выводу restic, что репозиторий не существует
